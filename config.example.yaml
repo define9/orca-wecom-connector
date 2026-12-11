@@ -1,0 +1,39 @@
+# ~/orca-wecom-connector/config.yaml
+orcaBin: orca
+
+security:
+  # 谁能 @机器人 = 谁能驱动本机 agent。留空 = 全部拒绝。
+  allowUserIds:
+    - your-userid
+  # true：任何群/私聊都放行，但发送者 userid 仍必须在 allowUserIds 里（新群零配置）。
+  allowAnyChat: true
+  # allowAnyChat: false 时，只有这里列出的群可以触发。
+  allowChatIds: []
+  # 未授权时是否回一句提示（默认静默丢弃，只记审计日志）。
+  replyUnauthorized: false
+
+sessions:
+  # 新会话怎么绑定 Orca：
+  #   bot    每个新群/私聊自动开一个该 bot 的新 chat（沿用 bot 的 SOUL/记忆/工具），推荐
+  #   agent  每个新会话在 sessions.worktree 里开一个新的 chat agent
+  #   default 所有新会话共用 sessions.defaultSessionId
+  #   off    只认已有路由，没绑定就拒绝
+  autoBind: bot
+  bot: 值班专员
+  # autoBind: agent 时必填，例如 path:/Users/you/space/repo 或 folder:<id>
+  # worktree: path:/Users/you/space/repo
+  agent: codex
+  # 自动建的 chat 标题前缀
+  subjectPrefix: 企微
+  # 可选：手工种子路由；运行时表在 <stateDir>/routes.json，自动绑定会写进去
+  routes: {}
+  # autoBind: default 时必填
+  # defaultSessionId: <orca chat session id>
+
+runtime:
+  stateDir: ~/orca-wecom-connector
+  controlPort: 8787
+  turnTimeoutSec: 900
+  pollIntervalMs: 2000
+  maxContentChars: 8000
+  auditFullText: false

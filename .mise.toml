@@ -1,0 +1,23 @@
+[tools]
+node = "24"
+
+[tasks.setup]
+run = "npm install"
+
+[tasks.build]
+run = "npm run build"
+
+[tasks.test]
+run = "npm test"
+
+[tasks.bridge]
+run = "node --experimental-strip-types src/bridge/main.ts"
+
+[tasks.mcp]
+run = "node --experimental-strip-types src/mcp/main.ts"
+
+[tasks.selftest]
+run = "node --experimental-strip-types scripts/selftest.ts"
+
+[tasks.route]
+run = "node --experimental-strip-types scripts/route.ts"

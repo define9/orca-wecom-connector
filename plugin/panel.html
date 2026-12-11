@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>企业微信</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0;
+        padding: 14px;
+        font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: var(--orca-background, transparent);
+        color: var(--orca-foreground, inherit);
+      }
+      h1 { font-size: 13px; margin: 0 0 10px; font-weight: 600; }
+      h2 { font-size: 12px; margin: 0 0 8px; font-weight: 600; }
+      .card {
+        background: var(--orca-card, rgba(127, 127, 127, 0.08));
+        color: var(--orca-card-foreground, inherit);
+        border-radius: 10px;
+        padding: 10px 12px;
+        margin-bottom: 10px;
+      }
+      .row { display: flex; align-items: center; gap: 8px; }
+      .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--orca-muted, #888); flex: none; }
+      .dot.ok { background: #3fb950; }
+      .dot.warn { background: #d29922; }
+      .dot.bad { background: #f85149; }
+      .muted { color: var(--orca-muted-foreground, #8b949e); font-size: 12px; }
+      .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+      button {
+        font: inherit;
+        padding: 5px 10px;
+        border-radius: 7px;
+        border: 1px solid var(--orca-border, rgba(127, 127, 127, 0.35));
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+      }
+      button.primary { background: var(--orca-primary, #2f81f7); color: var(--orca-primary-foreground, #fff); border-color: transparent; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      ul { list-style: none; margin: 6px 0 0; padding: 0; }
+      li { padding: 4px 0; border-top: 1px solid var(--orca-border, rgba(127, 127, 127, 0.18)); font-size: 12px; }
+      li:first-child { border-top: 0; }
+      code { font-size: 11px; }
+      label { display: block; margin: 10px 0 0; font-size: 12px; }
+      label:first-of-type { margin-top: 0; }
+      label .row { justify-content: space-between; }
+      input[type="text"], input[type="number"], textarea, select {
+        width: 100%;
+        box-sizing: border-box;
+        margin-top: 4px;
+        padding: 5px 7px;
+        font: inherit;
+        color: inherit;
+        background: var(--orca-background, transparent);
+        border: 1px solid var(--orca-border, rgba(127, 127, 127, 0.35));
+        border-radius: 7px;
+      }
+      textarea { min-height: 54px; resize: vertical; }
+      #error { color: #f85149; font-size: 12px; min-height: 16px; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <h1>企业微信连接器</h1>
+
+    <div class="card" id="hint-card" hidden>
+      <div id="hint-text"></div>
+      <div class="muted" style="margin-top: 6px">要换绑别的 bot，就到那个 bot 的工作区打开本面板。</div>
+    </div>
+
+    <div class="card" id="bind-card" hidden>
+      <button class="primary" id="bind-current" style="width: 100%">绑定到当前 bot</button>
+    </div>
+
+    <div id="live" hidden>
+      <div class="card">
+        <div class="row"><span class="dot" id="dot"></span><span id="status">读取中…</span></div>
+        <div class="muted" id="detail"></div>
+        <div class="btns">
+          <button class="primary" id="toggle">暂停</button>
+          <button id="reconnect">重连</button>
+          <button id="attach">挂企微工具</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>已拉起的会话 <span class="muted" id="count"></span></h2>
+        <ul id="routes"></ul>
+      </div>
+    </div>
+
+    <div class="card" id="settings-card" hidden>
+      <h2>设置</h2>
+      <div id="settings"></div>
+    </div>
+
+    <div id="error"></div>
+
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const show = (error) => { $('error').textContent = error ? String(error.message || error) : '' }
+
+      // Only what a person actually decides here; tuning stays in Settings → Plugins.
+      const FIELDS = [
+        { key: 'allowAnyChat', label: '允许任何会话（发送者仍需在白名单）', type: 'boolean' },
+        { key: 'allowUserIds', label: '允许的 userid（每行一个）', type: 'textarea' },
+        { key: 'allowChatIds', label: '允许的群 chatid（每行一个）', type: 'textarea' },
+        { key: 'replyUnauthorized', label: '回复未授权者', type: 'boolean' },
+      ]
+
+      async function call(name, input) {
+        const answer = await orca.plugin.request(name, input)
+        return answer && answer.output !== undefined ? answer.output : answer
+      }
+
+      function paintStatus(state) {
+        if (!state) return
+        const text = state.status || '未知'
+        $('status').textContent = text
+        $('dot').className = 'dot ' + (/已连接/.test(text) ? 'ok' : /冲突/.test(text) ? 'bad' : /暂停|未配置/.test(text) ? '' : 'warn')
+        $('detail').textContent = state.lastError || ''
+        $('toggle').textContent = /已暂停/.test(text) ? '恢复' : '暂停'
+      }
+
+      function paintRoutes(routes) {
+        $('count').textContent = routes.length ? '（' + routes.length + '）' : '（暂无）'
+        $('routes').innerHTML = ''
+        for (const route of routes) {
+          const li = document.createElement('li')
+          const kind = route.key.startsWith('group:') ? '群' : '单聊'
+          li.innerHTML = '<strong></strong> <span class="muted"></span><br><code></code>'
+          li.querySelector('strong').textContent = kind
+          li.querySelector('span').textContent = route.label ? ' · ' + route.label : ''
+          li.querySelector('code').textContent = route.sessionId
+          $('routes').appendChild(li)
+        }
+      }
+
+      function paintScope(scope) {
+        const inBot = Boolean(scope && scope.inBotWorkspace)
+        const otherBot = Boolean(scope && scope.focusedIsBot) && !inBot
+        $('live').hidden = !inBot
+        // Settings belong to the bound bot: hide them while another bot's workspace is focused.
+        $('settings-card').hidden = !inBot
+        // In another bot's workspace there is exactly one thing to do: bind to it.
+        $('bind-card').hidden = !otherBot
+        // A plain project has nothing to show but where the connector lives.
+        const plain = !inBot && !otherBot
+        $('hint-card').hidden = !plain
+        if (plain) {
+          const host = $('hint-text')
+          host.textContent = ''
+          const bot = scope && scope.bot
+          host.append(bot ? '这个工作区没有连接企业微信。到 ' : '还没有绑定任何 bot。到某个 bot 的工作区打开本面板，点「绑定到当前 bot」。')
+          if (bot) {
+            const strong = document.createElement('strong')
+            strong.textContent = bot
+            host.append(strong, ' 的工作区打开本面板，就能看到连接状态、已绑定会话和设置。')
+          }
+        }
+        if (otherBot) {
+          $('bind-current').onclick = async () => {
+            try {
+              const answer = await call('bind-bot', { name: scope.focusedWorkspace })
+              paintScope(answer.scope)
+              await refresh()
+              show(null)
+            } catch (error) { show(error) }
+          }
+        }
+      }
+
+      function paintSettings(values) {
+        const host = $('settings')
+        host.innerHTML = ''
+        for (const field of FIELDS) {
+          const label = document.createElement('label')
+          const row = document.createElement('div')
+          row.className = 'row'
+          const text = document.createElement('span')
+          text.textContent = field.label
+          row.appendChild(text)
+          label.appendChild(row)
+          const value = values[field.key]
+          let input
+          if (field.type === 'boolean') {
+            input = document.createElement('input')
+            input.type = 'checkbox'
+            input.checked = value === true
+            input.addEventListener('change', () => save(field.key, input.checked))
+            row.appendChild(input)
+          } else {
+            input = document.createElement(field.type === 'textarea' ? 'textarea' : field.type === 'select' ? 'select' : 'input')
+            if (field.type === 'number') { input.type = 'number'; input.value = String(value ?? '') }
+            else if (field.type === 'text') { input.type = 'text'; input.value = value ?? '' }
+            else if (field.type === 'textarea') { input.value = value ?? '' }
+            else {
+              for (const [optionValue, optionLabel] of field.options) {
+                const option = document.createElement('option')
+                option.value = optionValue
+                option.textContent = optionLabel
+                input.appendChild(option)
+              }
+              input.value = value ?? 'off'
+            }
+            input.addEventListener('change', () => {
+              const next = field.type === 'number' ? Number(input.value) : input.value
+              save(field.key, next)
+            })
+            label.appendChild(input)
+          }
+          host.appendChild(label)
+        }
+      }
+
+      async function save(key, value) {
+        try {
+          await call('set-setting', { key, value })
+          show(null)
+        } catch (error) { show(error) }
+      }
+
+      async function refresh() {
+        try {
+          paintScope(await call('scope'))
+          paintStatus(await call('status'))
+          paintSettings((await call('settings')).settings || {})
+          paintRoutes((await call('routes')).routes || [])
+          show(null)
+        } catch (error) { show(error) }
+      }
+
+      $('toggle').addEventListener('click', async () => {
+        try { paintStatus(await call('toggle')); await refresh(); show(null) } catch (error) { show(error) }
+      })
+      $('reconnect').addEventListener('click', async () => {
+        try { paintStatus(await call('reconnect')); await refresh(); show(null) } catch (error) { show(error) }
+      })
+      $('attach').addEventListener('click', async () => {
+        try { const answer = await call('attach-bot'); $('detail').textContent = answer.message || ''; show(null) } catch (error) { show(error) }
+      })
+
+      orca.plugin.on('status', (state) => paintStatus(state))
+      orca.plugin.on('scope', (scope) => paintScope(scope))
+      orca.plugin.on('routes', (payload) => paintRoutes(payload.routes || []))
+      refresh()
+    </script>
+  </body>
+</html>

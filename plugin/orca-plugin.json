@@ -1,0 +1,232 @@
+{
+  "manifestVersion": 2,
+  "id": "wecom-connector",
+  "name": "WeCom Connector",
+  "version": "0.1.0",
+  "description": "Bridges WeCom smart-bot messages to Orca bots and chat agents, and sends their replies back to WeCom.",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "dist/worker.mjs",
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "secrets:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "workspace:read"
+    }
+  ],
+  "contributes": {
+    "statusBarItems": [
+      {
+        "id": "wecom",
+        "icon": "bot",
+        "tooltip": "企业微信连接器",
+        "command": "wecom.toggle"
+      }
+    ],
+    "commands": [
+      {
+        "id": "wecom.status",
+        "title": "WeCom: Show connection status"
+      },
+      {
+        "id": "wecom.reconnect",
+        "title": "WeCom: Reconnect"
+      },
+      {
+        "id": "wecom.attach-bot",
+        "title": "WeCom: Attach the WeCom tool to the configured bot"
+      },
+      {
+        "id": "wecom.toggle",
+        "title": "WeCom: Pause / Resume"
+      }
+    ],
+    "settings": [
+      {
+        "key": "paused",
+        "title": "Paused",
+        "description": "Keep the WeCom connection closed. Toggle it here or with WeCom: Pause / Resume (Cmd+Shift+W).",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "botName",
+        "title": "Bot",
+        "description": "Which bot opens a new chat for each new WeCom conversation.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "autoBind",
+        "title": "New conversations",
+        "description": "What a WeCom conversation with no route yet gets.",
+        "type": "string",
+        "default": "bot",
+        "enum": [
+          "off",
+          "default",
+          "bot",
+          "agent"
+        ],
+        "enumLabels": [
+          "Refuse",
+          "One shared session",
+          "A new chat of the bot",
+          "A new chat agent"
+        ]
+      },
+      {
+        "key": "allowUserIds",
+        "title": "Allowed userids",
+        "description": "One per line. Empty refuses everyone.",
+        "type": "string",
+        "default": "",
+        "multiline": true
+      },
+      {
+        "key": "allowChatIds",
+        "title": "Allowed group chatids",
+        "description": "One per line. Only used when allowAnyChat is off.",
+        "type": "string",
+        "default": "",
+        "multiline": true
+      },
+      {
+        "key": "allowAnyChat",
+        "title": "Allow any conversation",
+        "description": "Any group or DM is accepted as long as the sender's userid is allowed.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "replyUnauthorized",
+        "title": "Answer unauthorized senders",
+        "description": "Send a short refusal instead of staying silent.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "defaultSessionId",
+        "title": "Shared session id",
+        "description": "Used when new conversations are set to one shared session.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "worktree",
+        "title": "Worktree for new chat agents",
+        "description": "Only when new conversations open a chat agent, e.g. path:/Users/you/repo.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "callerHandle",
+        "title": "Caller terminal handle",
+        "description": "Optional. Empty: the plugin keeps its own Orca terminal as the caller for orchestration.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "subjectPrefix",
+        "title": "Title prefix",
+        "description": "Prefix of the chats the connector creates.",
+        "type": "string",
+        "default": "企微"
+      },
+      {
+        "key": "controlPort",
+        "title": "Local control port",
+        "description": "Loopback port the WeCom MCP tool uses. 0 disables it.",
+        "type": "integer",
+        "default": 8787,
+        "minimum": 0,
+        "maximum": 65535
+      },
+      {
+        "key": "turnTimeoutSec",
+        "title": "Turn timeout (s)",
+        "description": "How long one Orca turn may run.",
+        "type": "integer",
+        "default": 900,
+        "minimum": 10,
+        "maximum": 7200
+      },
+      {
+        "key": "pollIntervalMs",
+        "title": "Poll interval (ms)",
+        "description": "How often the transcript is polled for streaming updates.",
+        "type": "integer",
+        "default": 2000,
+        "minimum": 200,
+        "maximum": 30000
+      },
+      {
+        "key": "maxContentChars",
+        "title": "Max message characters",
+        "description": "Cap on the WeCom text handed to the agent.",
+        "type": "integer",
+        "default": 8000,
+        "minimum": 100,
+        "maximum": 100000
+      },
+      {
+        "key": "auditFullText",
+        "title": "Audit full message text",
+        "description": "Write message text into the audit log. Off by default.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "promptTemplate",
+        "title": "Prompt template",
+        "description": "Wraps the WeCom text before the bot sees it. {text} is the message, {chat} the conversation, {user} the sender. Empty sends the text as is.",
+        "type": "string",
+        "default": "",
+        "multiline": true
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "wecom.toggle",
+        "key": "Mod+Shift+W",
+        "when": "global"
+      }
+    ],
+    "panels": [
+      {
+        "id": "wecom",
+        "title": "企业微信",
+        "icon": {
+          "path": "M19.95 10.05a7 7 0 0 1 1.412 7.872 1 1 0 0 0-.058.787l.675 2.089a1 1 0 0 1-1.236 1.168l-2.155-.631a1 1 0 0 0-.745.06 7 7 0 0 1-7.793-1.445 M2.696 12.708a1 1 0 0 0-.058-.785 7 7 0 1 1 3.518 3.473 1 1 0 0 0-.744-.061l-2.155.63a1 1 0 0 1-1.236-1.167z",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "panel.html",
+        "ui": "html"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ]
+  },
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.jpg",
+    "alt": "A chat bubble linked by a cable to a code editor with a small robot, on a dark background"
+  }
+}

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.local.orca-wecom-connector</string>
+  <!-- Edit REPO and NODE below, then: launchctl load -w ~/Library/LaunchAgents/com.local.orca-wecom-connector.plist -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>NODE</string>
+    <string>--experimental-strip-types</string>
+    <string>REPO/src/bridge/main.ts</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>REPO</string>
+  <key>KeepAlive</key>
+  <true/>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/orca-wecom-connector.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/orca-wecom-connector.err.log</string>
+</dict>
+</plist>
