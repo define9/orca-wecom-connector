@@ -31593,7 +31593,34 @@ function activate(orca) {
     const paused = await toggle();
     return { paused, status: statusText };
   });
-  orca.panels.handle("routes", async () => ({ routes: routes.list() }));
+  orca.panels.handle("routes", async () => {
+    const list2 = routes.list();
+    const activity = /* @__PURE__ */ new Map();
+    if (config?.botName) {
+      try {
+        const result = await orcaCli.json([
+          "bot",
+          "chats",
+          "--bot",
+          config.botName,
+          "--all"
+        ]);
+        for (const chat of result.chats ?? []) {
+          if (chat.id && typeof chat.lastActivityAt === "number") activity.set(chat.id, chat.lastActivityAt);
+        }
+      } catch (err) {
+        log(`could not read chat activity: ${err.message}`);
+      }
+    }
+    return { routes: list2.map((route) => ({ ...route, lastActivityAt: activity.get(route.sessionId) ?? null })) };
+  });
+  orca.panels.handle("open-session", async (input) => {
+    const sessionId = input?.sessionId;
+    if (!sessionId) throw new Error("\u7F3A\u5C11\u4F1A\u8BDD id");
+    if (!config?.botName) throw new Error("\u8FD8\u6CA1\u6709\u7ED1\u5B9A bot\u3002");
+    await orcaCli.json(["bot", "chats", "open", sessionId, "--bot", config.botName, "--focus"]);
+    return { ok: true };
+  });
   orca.panels.handle("scope", async () => scope());
   orca.panels.handle("settings", async () => {
     const result = await call("settings.get", {});

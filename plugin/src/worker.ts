@@ -488,7 +488,34 @@ export default function activate(orca: OrcaWorkerApi): void {
     const paused = await toggle()
     return { paused, status: statusText }
   })
-  orca.panels.handle('routes', async () => ({ routes: routes.list() }))
+  orca.panels.handle('routes', async () => {
+    const list = routes.list()
+    const activity = new Map<string, number>()
+    if (config?.botName) {
+      try {
+        const result = await orcaCli.json<{ chats?: Array<{ id?: string; lastActivityAt?: number }> }>([
+          'bot',
+          'chats',
+          '--bot',
+          config.botName,
+          '--all',
+        ])
+        for (const chat of result.chats ?? []) {
+          if (chat.id && typeof chat.lastActivityAt === 'number') activity.set(chat.id, chat.lastActivityAt)
+        }
+      } catch (err) {
+        log(`could not read chat activity: ${(err as Error).message}`)
+      }
+    }
+    return { routes: list.map((route) => ({ ...route, lastActivityAt: activity.get(route.sessionId) ?? null })) }
+  })
+  orca.panels.handle('open-session', async (input) => {
+    const sessionId = (input as { sessionId?: string } | null)?.sessionId
+    if (!sessionId) throw new Error('缺少会话 id')
+    if (!config?.botName) throw new Error('还没有绑定 bot。')
+    await orcaCli.json(['bot', 'chats', 'open', sessionId, '--bot', config.botName, '--focus'])
+    return { ok: true }
+  })
   orca.panels.handle('scope', async () => scope())
   orca.panels.handle('settings', async () => {
     const result = (await call('settings.get', {})) as { settings?: Record<string, unknown> }

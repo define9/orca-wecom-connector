@@ -42,6 +42,7 @@ interface Route {
   key: string
   sessionId: string
   label?: string
+  lastActivityAt?: number | null
 }
 
 type Scan = { pending: boolean; pageUrl?: string }
@@ -61,6 +62,14 @@ const scan = atom<Scan>({ pending: false })
 
 const text = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 const line = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+const pad2 = (value: number): string => String(value).padStart(2, '0')
+
+const when = (value?: number | null): string => {
+  if (!value) return ''
+  const at = new Date(value)
+  return `${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`
+}
 
 async function call(name: string, input?: unknown): Promise<unknown> {
   const answer = await plugin.request(name, input as never)
@@ -142,6 +151,12 @@ const unbind = (): Promise<void> =>
 
 const openScanPage = (): Promise<void> =>
   run(() => openPage(read(scan).pageUrl))
+
+const openSession = (sessionId: string): Promise<void> =>
+  run(async () => {
+    await call('open-session', { sessionId })
+    set(note, '已在 Orca 中打开该会话。')
+  })
 
 function edit(key: string, value: unknown): void {
   set(draft, { ...read(draft), [key]: value })
@@ -245,17 +260,24 @@ function SessionsTab() {
       {list.length === 0 ? (
         <EmptyState title="暂无会话" description="在企业微信里给机器人发一条消息，就会拉起一个会话。" icon="bot" />
       ) : (
-        <List label="已拉起的会话">
-          {list.map((route) => (
-            <ListItem
-              key={route.key}
-              title={route.key.startsWith('group:') ? '群' : '单聊'}
-              description={route.label}
-            >
-              <Code>{route.sessionId}</Code>
-            </ListItem>
-          ))}
-        </List>
+        <Stack gap="xs">
+          <Text muted size="xs">点击会话可在 Orca 中打开并聚焦。</Text>
+          <List label="已拉起的会话">
+            {list.map((route) => (
+              <ListItem
+                key={route.key}
+                title={route.key.startsWith('group:') ? '群' : '单聊'}
+                description={route.label}
+                onPress={() => void openSession(route.sessionId)}
+              >
+                <Row gap="xs" wrap>
+                  <Code>{route.sessionId}</Code>
+                  {route.lastActivityAt ? <Text muted size="xs">最近：{when(route.lastActivityAt)}</Text> : null}
+                </Row>
+              </ListItem>
+            ))}
+          </List>
+        </Stack>
       )}
     </Stack>
   )
