@@ -10,6 +10,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "node --test --experimental-strip-types \"test/*.test.ts\"",
+    "test:panel": "orca plugin test plugin",
+    "typecheck:plugin": "tsc -p plugin",
     "bridge": "node --experimental-strip-types src/bridge/main.ts",
     "mcp": "node --experimental-strip-types src/mcp/main.ts",
     "build:plugin": "esbuild plugin/src/worker.ts --bundle --platform=node --format=esm --target=node22 --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\" --outfile=plugin/dist/worker.mjs --external:orca --external:orca/* && esbuild src/mcp/main.ts --bundle --platform=node --format=esm --target=node22 --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\" --outfile=plugin/dist/mcp.mjs",
@@ -19,11 +21,13 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
     "@wecom/aibot-node-sdk": "1.0.7",
+    "qrcode": "^1.5.4",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "typescript": "^5.7.0",
-    "esbuild": "^0.25.0"
+    "@types/qrcode": "^1.5.6",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
   }
 }

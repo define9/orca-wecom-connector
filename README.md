@@ -18,17 +18,21 @@ orca plugin dev load plugin --approve <fingerprint>     # 启用（跑代码的�
 
 `plugin/dist` 随仓库提交（从 Git 安装时 Orca 不会替你跑构建）；改了 `src/` 或 `plugin/src/` 之后重新 `npm run build:plugin`。
 
-启用后右侧栏会出现「企业微信」面板（`messages-circle` 图标），按当前工作区显示不同内容：
+启用后右侧栏会出现「企业微信」面板（Orca 原生 components 面板，`plugin/src/panel.tsx`，由 Orca 直接转译、无需构建），按当前工作区显示不同内容：
 
 | 当前工作区 | 面板内容 |
 | --- | --- |
-| 绑定的 bot | 连接状态、暂停/恢复、重连、挂企微工具、白名单设置 |
-| 其它 bot | 一颗「绑定到当前 bot」按钮 |
-| 普通项目 | 一段提示：去绑定的 bot 工作区查看 |
+| 绑定的 bot | 三个子 tab：**连接**（状态、暂停/恢复、重连、挂企微工具、企微机器人扫码绑定）、**会话**（已拉起的会话）、**设置**（白名单四项） |
+| 其它 bot | 一颗「绑定到当前 bot」按钮 + 企微机器人卡片 |
+| 普通项目 | 一段提示：去绑定的 bot 工作区查看 + 企微机器人卡片 |
+
+子 tab 的选择由 Orca 持久化（`atom(..., { persist: 'plugin' })`），面板重载后保持。
 
 命令面板里还有 `WeCom: Show connection status` / `WeCom: Reconnect` / `WeCom: Pause / Resume` / `WeCom: Attach the WeCom tool to the configured bot`。
 
 - **绑定 bot**：在目标 bot 的工作区点「绑定到当前 bot」。换绑会清空已有会话映射，下一条企微消息按新 bot 重建。
+- **扫码绑定企微机器人**：面板里的「扫码绑定企微机器人」用企业微信扫码即可拿到 BotID/Secret 并连上（走企微官方 CLI 在用、但未公开文档的接口，失效时面板会提示）。同一时间只绑一个，绑定后按钮变成「取消绑定」：清空插件 secrets、断开长连接、清空会话映射，下次扫码重新绑定。
+- **二维码**：只在扫码期间临时显示 —— worker 把 PNG 写到 `plugin/assets/qr-<时间戳>.png`（已 gitignore），扫码成功、超时或取消后删除；也可以点「在浏览器打开」用企微的扫码页。
 - **密钥**：首次启动会从本机 keychain / 环境变量接管（`WECOM_BOT_ID`、`WECOM_BOT_SECRET`），之后存进插件 secrets。也可以用面板之外的 Settings → Plugins → WeCom Connector 管理。
 - **设置**：面板里只放白名单相关的四项（允许任何会话、允许的 userid、允许的群 chatid、回复未授权者）；其余调优项（会话策略、标题前缀、控制端口、超时、轮询间隔、字符上限、审计正文）在 Settings → Plugins 里。
 - **暂停**：暂停时长连接保持关闭，插件仍在运行；状态栏图标默认隐藏。
@@ -56,7 +60,7 @@ mise run route -- rm  "group:<chatid>"
 
 ## 给 bot 挂企微工具
 
-面板里的「挂企微工具」等价于：
+面板「连接」tab 里的「挂企微工具」等价于：
 
 ```bash
 orca bot tools add "node <repo>/plugin/dist/mcp.mjs" --name wecom --bot "<bot 名>"
@@ -90,5 +94,5 @@ node --experimental-strip-types scripts/selftest.ts <orcaSessionId> ["要发的�
 
 注意：按 `owner/repo` 安装时 Orca 需要在**仓库根**找到 `orca-plugin.json`，而本仓库的插件在 `plugin/` 子目录。所以发布形态二选一：
 
-- **单独开一个插件仓库**（推荐）：把 `plugin/` 的内容（manifest、`dist/`、`assets/`、`panel.html`）作为仓库根推上去；
+- **单独开一个插件仓库**（推荐）：把 `plugin/` 的内容（manifest、`dist/`、`assets/`、`src/`）作为仓库根推上去；
 - **走 catalog**：用 `orca plugin release-entry plugin --json` 生成条目（带 `source.path`），贴进某个 catalog 仓库的 `orca-catalog.json`——这一步才涉及给那个 catalog 仓库提 PR。

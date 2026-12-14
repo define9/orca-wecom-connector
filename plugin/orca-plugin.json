@@ -214,8 +214,8 @@
           "viewBox": "0 0 24 24",
           "mode": "stroke"
         },
-        "entry": "panel.html",
-        "ui": "html"
+        "entry": "src/panel.tsx",
+        "ui": "components"
       }
     ],
     "events": [

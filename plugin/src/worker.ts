@@ -1,5 +1,6 @@
-import type { OrcaWorkerApi } from 'orca/worker'
-import { existsSync, readFileSync } from 'node:fs'
+import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
+import QRCode from 'qrcode'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,6 +19,42 @@ import { configFromSettings, type Settings } from './settings.ts'
 const STATE_DIR = join(homedir(), '.orca-wecom-connector')
 const ROUTES_KEY = 'routes'
 const MIGRATED_KEY = 'migrated-from-daemon'
+/** Set once the person unbinds, so a host keychain secret is not adopted right back. */
+const UNBOUND_KEY = 'unbound'
+
+/** The scan-to-bind endpoints the official WeCom CLI uses; they are not in the public docs. */
+const QR_GENERATE_URL = 'https://work.weixin.qq.com/ai/qc/generate'
+const QR_QUERY_URL = 'https://work.weixin.qq.com/ai/qc/query_result'
+const QR_PAGE_URL = 'https://work.weixin.qq.com/ai/qc/gen'
+const QR_SOURCE = 'wecom_cli_external'
+const QR_POLL_MS = 3000
+const QR_TIMEOUT_MS = 5 * 60_000
+
+interface QrSession {
+  scode: string
+  authUrl: string
+  pageUrl: string
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function fetchJson(url: string): Promise<Record<string, unknown>> {
+  const response = await fetch(url, { headers: { accept: 'application/json' } })
+  if (!response.ok) throw new Error(`企微接口返回 ${response.status}`)
+  return (await response.json()) as Record<string, unknown>
+}
+
+async function createQrSession(): Promise<QrSession> {
+  const plat = process.platform === 'darwin' ? 1 : process.platform === 'win32' ? 2 : 3
+  const body = await fetchJson(`${QR_GENERATE_URL}?source=${QR_SOURCE}&plat=${plat}`)
+  const data = (body.data ?? {}) as { scode?: string; auth_url?: string }
+  if (!data.scode || !data.auth_url) throw new Error('获取二维码失败：企微没有返回 scode / auth_url')
+  return {
+    scode: data.scode,
+    authUrl: data.auth_url,
+    pageUrl: `${QR_PAGE_URL}?source=${QR_SOURCE}&scode=${data.scode}`,
+  }
+}
 
 function resolveOrcaBin(): string {
   if (process.env.ORCA_BIN) return process.env.ORCA_BIN
@@ -58,6 +95,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   let audit = new AuditLog(STATE_DIR)
   let statusText = 'starting'
   let lastError: string | undefined
+  /** Whether the plugin secrets hold a WeCom bot; the cached copy for `status` events. */
+  let credentials = false
+  /** Bumped to stop a scan that is still being polled. */
+  let qrToken = 0
+  /** The PNG the panel shows while a scan is open; it is removed when the scan ends. */
+  let qrImage: string | undefined
   /** True while the focused workspace is the home of the bot this connector is bound to. */
   let inBotWorkspace = false
   let focusedWorkspace: string | null = null
@@ -78,12 +121,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     return botNames
   }
 
-  const post = (event: string, payload: unknown): void => {
+  const post = (event: string, payload: JsonValue): void => {
     try {
       orca.panels.post(event, payload)
     } catch {
       // No panel open, or the frame is gone.
     }
+  }
+
+  const persistRoutes = (entries: Record<string, RouteEntry>): void => {
+    void call('storage.set', { key: ROUTES_KEY, value: entries })
   }
 
   const scope = (): { inBotWorkspace: boolean; focusedWorkspace: string | null; bot: string | null; focusedIsBot: boolean } => ({
@@ -96,7 +143,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** State for the panel; the status bar item stays declared (it keeps the worker alive) but hidden. */
   const status = async (text: string, _tone: string, tooltip: string, _icon = 'plug'): Promise<void> => {
     statusText = text
-    post('status', { status: text, bot: config?.botName ?? null, autoBind: config?.autoBind ?? null, lastError: lastError ?? null })
+    post('status', {
+      status: text,
+      bot: config?.botName ?? null,
+      autoBind: config?.autoBind ?? null,
+      lastError: lastError ?? null,
+      credentials,
+    })
     try {
       await call('statusBar.update', { id: 'wecom', visible: false })
     } catch (err) {
@@ -165,6 +218,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const botId = ((await call('secrets.get', { key: 'botId' })) as { value?: string | null })?.value
     const botSecret = ((await call('secrets.get', { key: 'botSecret' })) as { value?: string | null })?.value
     if (botId && botSecret) return { botId, botSecret }
+    // Unbound on purpose: a secret left in the keychain or the environment must not come back.
+    if (((await call('storage.get', { key: UNBOUND_KEY })) as { value?: unknown })?.value === true) return undefined
     // First run: adopt what the daemon used (keychain or environment), then keep it in plugin secrets.
     const host = tryLoadSecrets()
     if (!host) return undefined
@@ -172,6 +227,85 @@ export default function activate(orca: OrcaWorkerApi): void {
     await call('secrets.set', { key: 'botSecret', value: host.botSecret })
     log('adopted the WeCom credentials found on the host into plugin secrets')
     return host
+  }
+
+  const hasCredentials = async (): Promise<boolean> => {
+    const botId = ((await call('secrets.get', { key: 'botId' })) as { value?: string | null })?.value
+    const botSecret = ((await call('secrets.get', { key: 'botSecret' })) as { value?: string | null })?.value
+    return Boolean(botId && botSecret)
+  }
+
+  /** Routes point at chats of the previous bot: start clean, the next message rebinds. */
+  const clearRoutes = async (): Promise<void> => {
+    routes = new MemoryRouteStore({}, persistRoutes)
+    await call('storage.set', { key: ROUTES_KEY, value: {} })
+    post('routes', { routes: [] })
+  }
+
+  const cancelQr = (): void => {
+    qrToken += 1
+    clearQrImage()
+  }
+
+  /** The panel draws a PNG from the plugin folder, so each scan gets its own file name. */
+  const writeQrImage = async (authUrl: string): Promise<string> => {
+    const png = await QRCode.toBuffer(authUrl, { type: 'png', margin: 1, width: 320, errorCorrectionLevel: 'M' })
+    const relative = `assets/qr-${Date.now()}.png`
+    mkdirSync(join(pluginDir, 'assets'), { recursive: true })
+    writeFileSync(join(pluginDir, relative), png)
+    qrImage = relative
+    return relative
+  }
+
+  function clearQrImage(): void {
+    if (!qrImage) return
+    try {
+      rmSync(join(pluginDir, qrImage), { force: true })
+    } catch {
+      // The scan is over either way; a leftover file only costs a few kilobytes.
+    }
+    qrImage = undefined
+  }
+
+  /** Polls until the person confirms the scan, then stores the bot and reconnects. */
+  const pollQr = async (session: QrSession, token: number): Promise<void> => {
+    const deadline = Date.now() + QR_TIMEOUT_MS
+    let failures = 0
+    while (token === qrToken && Date.now() < deadline) {
+      let body: Record<string, unknown>
+      try {
+        body = await fetchJson(`${QR_QUERY_URL}?scode=${encodeURIComponent(session.scode)}`)
+      } catch (err) {
+        // One flaky poll is not a failed scan; a few in a row are.
+        failures += 1
+        if (failures >= 3) throw err
+        await sleep(QR_POLL_MS)
+        continue
+      }
+      failures = 0
+      if (token !== qrToken) return
+      const data = (body.data ?? {}) as { status?: string; bot_info?: { botid?: string; secret?: string } }
+      if (data.status === 'success') {
+        const botId = data.bot_info?.botid
+        const secret = data.bot_info?.secret
+        if (!botId || !secret) throw new Error('扫码成功，但企微没有返回 BotID / Secret')
+        clearQrImage()
+        await call('secrets.set', { key: 'botId', value: botId })
+        await call('secrets.set', { key: 'botSecret', value: secret })
+        await call('storage.set', { key: UNBOUND_KEY, value: false })
+        credentials = true
+        seen.clear()
+        await clearRoutes()
+        post('qr', { state: 'success', message: '扫码成功，已绑定并重新连接。' })
+        await start()
+        return
+      }
+      await sleep(QR_POLL_MS)
+    }
+    if (token === qrToken) {
+      clearQrImage()
+      post('qr', { state: 'failed', message: '二维码已过期（5 分钟内没有完成扫码），请重新获取。' })
+    }
   }
 
   const stop = (): void => {
@@ -266,6 +400,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return
     }
     audit = new AuditLog(STATE_DIR, config.auditFullText)
+    credentials = await hasCredentials()
 
     if (settings.paused === true) {
       await status('企微 已暂停', 'neutral', '已暂停：长连接保持关闭（点状态栏或 Cmd+Shift+W 恢复）', 'pause')
@@ -275,8 +410,8 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     const secrets = await readSecrets()
     if (!secrets) {
-      lastError = 'No WeCom BotID/Secret in the plugin secrets yet.'
-      await status('企微 无凭据', 'warning', lastError, 'settings')
+      lastError = '还没有绑定企微机器人：在下面点「扫码绑定企微机器人」，用企业微信扫码即可。'
+      await status('企微 未绑定', 'warning', lastError, 'settings')
       log(lastError)
       return
     }
@@ -369,6 +504,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       autoBind: config?.autoBind ?? null,
       routes: routes.list().length,
       lastError: lastError ?? null,
+      credentials: await hasCredentials(),
     }
   })
   orca.panels.handle('reconnect', async () => {
@@ -399,13 +535,41 @@ export default function activate(orca: OrcaWorkerApi): void {
     const name = (input as { name?: string | null } | null)?.name ?? null
     await call('settings.set', { key: 'botName', value: name ?? '' })
     await call('settings.set', { key: 'autoBind', value: name ? 'bot' : 'off' })
-    // Routes point at chats of the previous bot: start clean, the next message rebinds.
-    routes = new MemoryRouteStore({}, (entries) => call('storage.set', { key: ROUTES_KEY, value: entries }))
-    await call('storage.set', { key: ROUTES_KEY, value: {} })
-    post('routes', { routes: [] })
+    await clearRoutes()
     await start()
     const names = await refreshBots()
     return { bot: name, bots: names.map((bot) => ({ name: bot, bound: bot === name })), scope: scope() }
+  })
+  /** Scan-to-bind: hand the panel a QR of the WeCom login session and poll for the bot behind it. */
+  orca.panels.handle('qr-start', async () => {
+    cancelQr()
+    const session = await createQrSession()
+    const image = await writeQrImage(session.authUrl)
+    const token = qrToken
+    void pollQr(session, token).catch((err: Error) => {
+      if (token === qrToken) {
+        clearQrImage()
+        post('qr', { state: 'failed', message: `扫码绑定失败：${err.message}` })
+      }
+      log(`scan-to-bind failed: ${err.message}`)
+    })
+    return { image, pageUrl: session.pageUrl }
+  })
+  orca.panels.handle('qr-cancel', async () => {
+    cancelQr()
+    return { ok: true }
+  })
+  /** Forget the WeCom bot: the long connection closes until the next scan. */
+  orca.panels.handle('unbind', async () => {
+    cancelQr()
+    await call('secrets.delete', { key: 'botId' })
+    await call('secrets.delete', { key: 'botSecret' })
+    await call('storage.set', { key: UNBOUND_KEY, value: true })
+    credentials = false
+    seen.clear()
+    await clearRoutes()
+    await start()
+    return { bound: false, status: statusText, message: '已取消绑定，企微长连接已断开。' }
   })
   orca.panels.handle('attach-bot', async () => {
     if (!config?.botName) return { message: '先在设置里填 Bot。' }
@@ -426,7 +590,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       const stored = ((await call('storage.get', { key: ROUTES_KEY })) as { value?: Record<string, RouteEntry> | null })?.value
       const seed = stored && Object.keys(stored).length > 0 ? stored : await adoptDaemonRoutes()
-      routes = new MemoryRouteStore(seed, (entries) => call('storage.set', { key: ROUTES_KEY, value: entries }))
+      routes = new MemoryRouteStore(seed, persistRoutes)
       if (!stored && Object.keys(seed).length > 0) log(`adopted ${Object.keys(seed).length} route(s) from routes.json`)
     } catch (err) {
       log(`could not read stored routes: ${(err as Error).message}`)
