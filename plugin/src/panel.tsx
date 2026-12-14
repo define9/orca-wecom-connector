@@ -6,7 +6,6 @@ import {
   Code,
   EmptyState,
   Heading,
-  Image,
   List,
   ListItem,
   Row,
@@ -45,7 +44,7 @@ interface Route {
   label?: string
 }
 
-type Scan = { pending: boolean; image?: string; pageUrl?: string }
+type Scan = { pending: boolean; pageUrl?: string }
 
 /** Which domain of the panel is open; Orca keeps the choice between reloads. */
 const tab = atom('wecom.panel.tab', 'connect', { persist: 'plugin' })
@@ -107,11 +106,24 @@ const bindCurrent = (): Promise<void> =>
     await call('bind-bot', { name: where?.focusedWorkspace ?? null })
   })
 
+/** Opens WeCom's own QR page; it answers `opened: false` when the person declines or cannot be asked. */
+async function openPage(page: string | undefined): Promise<void> {
+  if (!page) return
+  const answer = await shell.openExternal(page)
+  if (answer.opened) {
+    set(note, '')
+    return
+  }
+  const why = answer.reason === 'cancelled' ? '你取消了打开外部链接' : 'Orca 窗口不可见，无法确认'
+  set(note, `没有打开扫码页：${why}。点「打开扫码页」重试。`)
+}
+
 const startScan = (): Promise<void> =>
   run(async () => {
-    const answer = (await call('qr-start')) as { image?: string; pageUrl?: string }
-    set(scan, { pending: true, image: answer.image, pageUrl: answer.pageUrl })
+    const answer = (await call('qr-start')) as { pageUrl?: string }
+    set(scan, { pending: true, pageUrl: answer.pageUrl })
     set(note, '')
+    await openPage(answer.pageUrl)
   })
 
 const cancelScan = (): Promise<void> =>
@@ -129,10 +141,7 @@ const unbind = (): Promise<void> =>
   })
 
 const openScanPage = (): Promise<void> =>
-  run(async () => {
-    const page = read(scan).pageUrl
-    if (page) await shell.openExternal(page)
-  })
+  run(() => openPage(read(scan).pageUrl))
 
 function edit(key: string, value: unknown): void {
   set(draft, { ...read(draft), [key]: value })
@@ -185,23 +194,18 @@ function BotCard() {
   const current = read(scan)
   const hint = read(note)
   return (
-    <Card title="企微机器人" description={bound ? '已绑定；扫码可以换绑。' : '用企业微信扫码即可绑定。'}>
+    <Card title="企微机器人" description={bound ? '已绑定；取消绑定后可以重新扫码绑定。' : '用企业微信扫码即可绑定。'}>
       <Stack gap="sm">
-        {current.pending && current.image ? (
-          <Image src={current.image} alt="企业微信扫码二维码" size="md" fit="contain" rounded />
-        ) : null}
-        {current.pending ? <Text muted size="xs">用企业微信扫描二维码并确认，完成后自动绑定并连接。</Text> : null}
+        {current.pending ? <Text muted size="xs">在浏览器打开的企微扫码页里用企业微信扫码并确认，完成后自动绑定并连接。</Text> : null}
         <Row gap="xs" wrap>
+          {current.pending ? <Button variant="outline" onPress={openScanPage}>打开扫码页</Button> : null}
           {current.pending ? (
-            <Button variant="outline" onPress={cancelScan}>取消扫码</Button>
+            <Button variant="ghost" onPress={cancelScan}>取消扫码</Button>
           ) : bound ? (
             <Button variant="outline" tone="danger" onPress={unbind}>取消绑定</Button>
           ) : (
             <Button variant="solid" onPress={startScan}>扫码绑定企微机器人</Button>
           )}
-          {current.pending && current.pageUrl ? (
-            <Button variant="ghost" onPress={openScanPage}>在浏览器打开</Button>
-          ) : null}
         </Row>
         {hint ? <Text muted size="xs">{hint}</Text> : null}
       </Stack>

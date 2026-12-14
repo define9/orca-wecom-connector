@@ -1,6 +1,5 @@
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
-import QRCode from 'qrcode'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,7 +31,7 @@ const QR_TIMEOUT_MS = 5 * 60_000
 
 interface QrSession {
   scode: string
-  authUrl: string
+  /** The page WeCom draws the QR on; the panel opens it in the browser. */
   pageUrl: string
 }
 
@@ -47,11 +46,10 @@ async function fetchJson(url: string): Promise<Record<string, unknown>> {
 async function createQrSession(): Promise<QrSession> {
   const plat = process.platform === 'darwin' ? 1 : process.platform === 'win32' ? 2 : 3
   const body = await fetchJson(`${QR_GENERATE_URL}?source=${QR_SOURCE}&plat=${plat}`)
-  const data = (body.data ?? {}) as { scode?: string; auth_url?: string }
-  if (!data.scode || !data.auth_url) throw new Error('获取二维码失败：企微没有返回 scode / auth_url')
+  const data = (body.data ?? {}) as { scode?: string }
+  if (!data.scode) throw new Error('获取二维码失败：企微没有返回 scode')
   return {
     scode: data.scode,
-    authUrl: data.auth_url,
     pageUrl: `${QR_PAGE_URL}?source=${QR_SOURCE}&scode=${data.scode}`,
   }
 }
@@ -99,8 +97,6 @@ export default function activate(orca: OrcaWorkerApi): void {
   let credentials = false
   /** Bumped to stop a scan that is still being polled. */
   let qrToken = 0
-  /** The PNG the panel shows while a scan is open; it is removed when the scan ends. */
-  let qrImage: string | undefined
   /** True while the focused workspace is the home of the bot this connector is bound to. */
   let inBotWorkspace = false
   let focusedWorkspace: string | null = null
@@ -244,27 +240,6 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   const cancelQr = (): void => {
     qrToken += 1
-    clearQrImage()
-  }
-
-  /** The panel draws a PNG from the plugin folder, so each scan gets its own file name. */
-  const writeQrImage = async (authUrl: string): Promise<string> => {
-    const png = await QRCode.toBuffer(authUrl, { type: 'png', margin: 1, width: 320, errorCorrectionLevel: 'M' })
-    const relative = `assets/qr-${Date.now()}.png`
-    mkdirSync(join(pluginDir, 'assets'), { recursive: true })
-    writeFileSync(join(pluginDir, relative), png)
-    qrImage = relative
-    return relative
-  }
-
-  function clearQrImage(): void {
-    if (!qrImage) return
-    try {
-      rmSync(join(pluginDir, qrImage), { force: true })
-    } catch {
-      // The scan is over either way; a leftover file only costs a few kilobytes.
-    }
-    qrImage = undefined
   }
 
   /** Polls until the person confirms the scan, then stores the bot and reconnects. */
@@ -289,7 +264,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         const botId = data.bot_info?.botid
         const secret = data.bot_info?.secret
         if (!botId || !secret) throw new Error('扫码成功，但企微没有返回 BotID / Secret')
-        clearQrImage()
         await call('secrets.set', { key: 'botId', value: botId })
         await call('secrets.set', { key: 'botSecret', value: secret })
         await call('storage.set', { key: UNBOUND_KEY, value: false })
@@ -303,7 +277,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       await sleep(QR_POLL_MS)
     }
     if (token === qrToken) {
-      clearQrImage()
       post('qr', { state: 'failed', message: '二维码已过期（5 分钟内没有完成扫码），请重新获取。' })
     }
   }
@@ -540,20 +513,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     const names = await refreshBots()
     return { bot: name, bots: names.map((bot) => ({ name: bot, bound: bot === name })), scope: scope() }
   })
-  /** Scan-to-bind: hand the panel a QR of the WeCom login session and poll for the bot behind it. */
+  /** Scan-to-bind: open a WeCom login session for the panel's browser page and poll for the bot. */
   orca.panels.handle('qr-start', async () => {
     cancelQr()
     const session = await createQrSession()
-    const image = await writeQrImage(session.authUrl)
     const token = qrToken
     void pollQr(session, token).catch((err: Error) => {
       if (token === qrToken) {
-        clearQrImage()
         post('qr', { state: 'failed', message: `扫码绑定失败：${err.message}` })
       }
       log(`scan-to-bind failed: ${err.message}`)
     })
-    return { image, pageUrl: session.pageUrl }
+    return { pageUrl: session.pageUrl }
   })
   orca.panels.handle('qr-cancel', async () => {
     cancelQr()

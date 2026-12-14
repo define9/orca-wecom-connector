@@ -12,7 +12,7 @@ const requests = {
   reconnect: { status: '企微 已连接', lastError: null },
   'attach-bot': { message: '已把企微工具挂到 duty-bot。' },
   'bind-bot': { bot: 'duty-bot', bots: [], scope },
-  'qr-start': { image: 'assets/qr-1.png', pageUrl: 'https://work.weixin.qq.com/ai/qc/gen?scode=abc' },
+  'qr-start': { pageUrl: 'https://work.weixin.qq.com/ai/qc/gen?scode=abc' },
   'qr-cancel': { ok: true },
   unbind: { bound: false, status: '企微 未绑定', message: '已取消绑定，企微长连接已断开。' },
   'set-setting': { ok: true },
@@ -42,16 +42,18 @@ test('the session tab lists the routes that were pulled up', async () => {
   await view.unmount()
 })
 
-test('an unbound bot offers a scan, and the scan can be cancelled', async () => {
+test('an unbound bot opens the WeCom scan page, and the scan can be cancelled', async () => {
   const view = await mount(panel, {
     host: mockHost({ requests: { ...requests, status: { ...requests.status, credentials: false, status: '企微 未绑定' } } }),
   })
   await view.press({ text: '扫码绑定企微机器人' })
   assert.equal(asked(view, 'qr-start').length, 1)
-  assert.equal(view.find({ type: 'Image' })?.props.src, 'assets/qr-1.png')
+  assert.deepEqual(view.host.callsOf('shell.openExternal'), [{ url: 'https://work.weixin.qq.com/ai/qc/gen?scode=abc' }])
+  assert.ok(view.find({ text: /在浏览器打开的企微扫码页/ }))
   await view.press({ text: '取消扫码' })
   assert.equal(asked(view, 'qr-cancel').length, 1)
-  assert.equal(view.find({ type: 'Image' }), null)
+  assert.equal(view.find({ text: /在浏览器打开的企微扫码页/ }), null)
+  assert.deepEqual(view.refusals, [])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

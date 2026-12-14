@@ -31,8 +31,7 @@ orca plugin dev load plugin --approve <fingerprint>     # 启用（跑代码的�
 命令面板里还有 `WeCom: Show connection status` / `WeCom: Reconnect` / `WeCom: Pause / Resume` / `WeCom: Attach the WeCom tool to the configured bot`。
 
 - **绑定 bot**：在目标 bot 的工作区点「绑定到当前 bot」。换绑会清空已有会话映射，下一条企微消息按新 bot 重建。
-- **扫码绑定企微机器人**：面板里的「扫码绑定企微机器人」用企业微信扫码即可拿到 BotID/Secret 并连上（走企微官方 CLI 在用、但未公开文档的接口，失效时面板会提示）。同一时间只绑一个，绑定后按钮变成「取消绑定」：清空插件 secrets、断开长连接、清空会话映射，下次扫码重新绑定。
-- **二维码**：只在扫码期间临时显示 —— worker 把 PNG 写到 `plugin/assets/qr-<时间戳>.png`（已 gitignore），扫码成功、超时或取消后删除；也可以点「在浏览器打开」用企微的扫码页。
+- **扫码绑定企微机器人**：点「扫码绑定企微机器人」会在浏览器打开企微官方扫码页，用企业微信扫码并确认即可拿到 BotID/Secret 并连上（走企微官方 CLI 在用、但未公开文档的接口，失效时面板会提示）。面板不画二维码、不往插件目录写任何文件，dev 和安装版行为一致；扫码期间可以「打开扫码页」重开或「取消扫码」，5 分钟内没扫会自动过期。同一时间只绑一个，绑定后按钮变成「取消绑定」：清空插件 secrets、断开长连接、清空会话映射，下次扫码重新绑定。
 - **密钥**：首次启动会从本机 keychain / 环境变量接管（`WECOM_BOT_ID`、`WECOM_BOT_SECRET`），之后存进插件 secrets。也可以用面板之外的 Settings → Plugins → WeCom Connector 管理。
 - **设置**：面板里只放白名单相关的四项（允许任何会话、允许的 userid、允许的群 chatid、回复未授权者）；其余调优项（会话策略、标题前缀、控制端口、超时、轮询间隔、字符上限、审计正文）在 Settings → Plugins 里。
 - **暂停**：暂停时长连接保持关闭，插件仍在运行；状态栏图标默认隐藏。
